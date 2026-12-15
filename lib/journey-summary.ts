@@ -22,7 +22,7 @@ export function journeySummary(trip: Itinerary | Advice, { date, name, demo }: S
     ] : [legLine(leg)];
   }
 
-  const lines = ["接上了｜行程摘要", `搭乘日期 ${date.replaceAll("-", "/")}（台灣時間）`];
+  const lines = ["路網｜行程摘要", `搭乘日期 ${date.replaceAll("-", "/")}（台灣時間）`];
   if (demo) lines.unshift("【示範資料，請勿用於實際搭乘】");
 
   if ("direct" in trip) {

@@ -37,7 +37,8 @@ export function readSharedJourney(hash: string): SharedJourney | null {
     if (v !== 1 || typeof route !== "string" || !route.trim() || typeof demo !== "boolean" || typeof summary !== "string") return null;
     const lines = summary.split("\n");
     const header = demo ? 1 : 0;
-    if ((demo && lines[0] !== "【示範資料，請勿用於實際搭乘】") || lines[header] !== "接上了｜行程摘要" ||
+    const validHeading = ["路網｜行程摘要", "接上了｜行程摘要"].includes(lines[header]);
+    if ((demo && lines[0] !== "【示範資料，請勿用於實際搭乘】") || !validHeading ||
         !/^搭乘日期 \d{4}\/\d{2}\/\d{2}（台灣時間）$/.test(lines[header + 1] ?? "") || lines.length < header + 3) return null;
     return { v, route, demo, summary };
   } catch {

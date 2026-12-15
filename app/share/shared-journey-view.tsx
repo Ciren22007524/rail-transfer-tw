@@ -19,9 +19,9 @@ export default function SharedJourneyView() {
   return <>
     <header className="site-header">
       <div className="shell header-inner">
-        <a className="brand" href="/" aria-label="接上了首頁">
+        <a className="brand" href="/" aria-label="路網首頁">
           <span className="brand-mark"><TrainFront size={23} aria-hidden="true" /></span>
-          <span>接上了<span className="brand-dot">.</span></span>
+          <span>路網<span className="brand-dot">.</span></span>
         </a>
         {journey?.demo && <span className="source-pill demo"><span />示範資料</span>}
       </div>

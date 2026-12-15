@@ -43,3 +43,13 @@ test("rejects incomplete, oversized, unsupported and non-UTF-8 link contents", (
   assert.equal(readSharedJourney(Buffer.from(JSON.stringify({ ...readSharedJourney(hash), v: 2 })).toString("base64url")), null);
   assert.equal(sharedJourneyUrl(origin, trip, { ...options, name: () => "站".repeat(2500) }), null);
 });
+
+test("opens links shared before the site was renamed", () => {
+  const [trip] = demoSearch(query).matches!;
+  const url = new URL(sharedJourneyUrl(origin, trip, options)!);
+  const snapshot = readSharedJourney(url.hash)!;
+  assert.match(snapshot.summary, /路網｜行程摘要/);
+  const previous = { ...snapshot, summary: snapshot.summary.replace("路網｜行程摘要", "接上了｜行程摘要") };
+  const encoded = Buffer.from(JSON.stringify(previous)).toString("base64url");
+  assert.deepEqual(readSharedJourney("#" + encoded), previous);
+});

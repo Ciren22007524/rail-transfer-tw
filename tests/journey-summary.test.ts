@@ -14,7 +14,7 @@ test("includes the demo warning, both train legs and the chosen backup", () => {
   const [trip] = demoSearch(query).matches!;
   assert.equal(journeySummary(trip, options), [
     "【示範資料，請勿用於實際搭乘】",
-    "接上了｜行程摘要",
+    "路網｜行程摘要",
     "搭乘日期 2026/12/10（台灣時間）",
     "區間車 2114 次｜頭家厝 07:56 → 豐原 08:10",
     "豐原轉乘｜轉乘間隔 15 分鐘・轉乘餘裕 5 分鐘",

@@ -395,7 +395,7 @@ export default function Planner({ today, source }: { today: string; source: "dem
   return <>
     <header className="site-header">
       <div className="shell header-inner">
-        <a className="brand" href="/" aria-label="接上了首頁"><span className="brand-mark"><TrainFront size={23} /></span><span>接上了<span className="brand-dot">.</span></span></a>
+        <a className="brand" href="/" aria-label="路網首頁"><span className="brand-mark"><TrainFront size={23} /></span><span>路網<span className="brand-dot">.</span></span></a>
         <span className="site-description">捷運與台鐵轉乘查詢</span>
         <span className={`source-pill ${source}`} title={source === "demo" ? "班次為測試資料，請勿用於實際搭乘" : "資料來自交通部 TDX"}><span />{source === "demo" ? "示範資料" : "TDX 資料"}</span>
       </div>
@@ -488,7 +488,7 @@ export default function Planner({ today, source }: { today: string; source: "dem
         </section>
       </div>
     </main>
-    <footer className="site-footer"><div className="shell footer-inner"><span><TrainFront size={15} />接上了</span>
+    <footer className="site-footer"><div className="shell footer-inner"><span><TrainFront size={15} />路網</span>
       <a href="https://tdx.transportdata.tw/" target="_blank" rel="noreferrer">交通部 TDX <ArrowUpRight size={14} /></a>
     </div></footer>
   </>;
