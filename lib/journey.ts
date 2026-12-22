@@ -70,16 +70,22 @@ export const queryModes = {
   rail: { label: "台鐵", origin: "rail", destination: "rail" },
   hsr: { label: "高鐵", origin: "hsr", destination: "hsr" },
   metroDirect: { label: "捷運", origin: "metroAll", destination: "metroAll" },
-  metro: { label: "捷運轉台鐵", origin: "metro", destination: "rail" },
+  metro: { label: "捷運轉台鐵", origin: "metroAll", destination: "rail" },
   metroHsr: { label: "捷運轉高鐵", origin: "metroAll", destination: "hsr" },
   railHsr: { label: "台鐵轉高鐵", origin: "rail", destination: "hsr" },
   hsrRail: { label: "高鐵轉台鐵", origin: "hsr", destination: "rail" },
-  reverse: { label: "反查時間", origin: "metro", destination: "rail" },
+  railMetro: { label: "台鐵轉捷運", origin: "rail", destination: "metroAll" },
+  hsrMetro: { label: "高鐵轉捷運", origin: "hsr", destination: "metroAll" },
+  reverse: { label: "反查時間", origin: "metroAll", destination: "rail" },
+  reverseHsr: { label: "反查接高鐵", origin: "metroAll", destination: "hsr" },
 } as const;
 export type QueryMode = keyof typeof queryModes;
 export const noTransfer = "none";
 export const directMode = (mode: QueryMode) => mode === "hsr" || mode === "metroDirect";
-export const highSpeedTransferMode = (mode: QueryMode) => mode === "metroHsr" || mode === "railHsr" || mode === "hsrRail";
+export const reverseMode = (mode: QueryMode) => mode === "reverse" || mode === "reverseHsr";
+export const hubTransferMode = (mode: QueryMode) =>
+  mode === "metroHsr" || mode === "railHsr" || mode === "hsrRail" ||
+  mode === "railMetro" || mode === "hsrMetro" || mode === "reverseHsr";
 
 export const highSpeedHubs = [
   { id: "H1000", name: "台北車站", rail: "1040", metro: ["R10", "BL12"], walking: 8 },
@@ -139,14 +145,21 @@ export function routeExists(catalog: Catalog, route: RoutePreferences) {
   if (!catalog[mode.origin].some((station) => station.id === route.origin) ||
       !catalog[mode.destination].some((station) => station.id === route.destination)) return false;
   if (directMode(route.mode)) return true;
-  if (highSpeedTransferMode(route.mode)) {
+  if (hubTransferMode(route.mode)) {
     const hub = highSpeedHubs.find(({ id }) => id === route.transfer);
     if (!hub) return false;
-    if (route.mode === "metroHsr") return !(hub.metro as readonly string[]).includes(route.origin);
+    const metroIds: readonly string[] = hub.metro;
+    if (route.mode === "metroHsr" || route.mode === "reverseHsr") return !metroIds.includes(route.origin);
     if (route.mode === "railHsr") return route.origin !== hub.rail;
+    if (route.mode === "railMetro") return route.origin !== hub.rail && !metroIds.includes(route.destination);
+    if (route.mode === "hsrMetro") return route.origin !== hub.id && !metroIds.includes(route.destination);
     return route.origin !== hub.id && route.destination !== hub.rail;
   }
-  if (route.mode !== "rail") return route.transfer === "1040";
+  if (route.mode !== "rail") {
+    const hub = highSpeedHubs.find(({ rail }) => rail === route.transfer);
+    const metroIds: readonly string[] = hub?.metro ?? [];
+    return !!hub && !metroIds.includes(route.origin);
+  }
   return route.transfer === automaticTransfer || catalog.rail.some((station) => station.id === route.transfer);
 }
 
@@ -162,7 +175,8 @@ export function trainKey(leg: Leg) {
 }
 
 const byDeparture = (a: Leg, b: Leg) => a.departure - b.departure || a.arrival - b.arrival;
-const sameTrain = (a: Leg, b: Leg) => Boolean(a.highSpeed) === Boolean(b.highSpeed) && trainKey(a) === trainKey(b);
+const sameTrain = (a: Leg, b: Leg) => !!a.number && !!b.number &&
+  Boolean(a.highSpeed) === Boolean(b.highSpeed) && trainKey(a) === trainKey(b);
 
 function nextTrain(trains: Leg[], index: number, incoming?: Leg) {
   const planned = trains[index];
@@ -229,6 +243,29 @@ export function searchDirect(query: Query, scheduled: Leg[], windows: Window[] =
   return itineraries.length ? { itineraries } : { reason: "direct" };
 }
 
+export function searchToMetro(query: Query, first: Leg[], scheduled: Leg[], windows: Window[] = []): Outcome {
+  const earliest = instant(query.date, query.time);
+  const dayEnd = instant(offsetDate(query.date, 1), "00:00");
+  const eligible = first.filter((ride) => ride.departure >= earliest && ride.departure < dayEnd);
+  if (!eligible.length) return { reason: "first" };
+  if (!scheduled.length && !windows.length) return { reason: "metro" };
+  const minimum = query.walking + query.buffer;
+  const matches = eligible.flatMap((ride) => {
+    const ready = ride.arrival + minimum * minute;
+    const estimates = windows.flatMap((window) => {
+      const departure = Math.max(ready, window.start) + window.headway * minute;
+      if (departure >= window.end) return [];
+      return [{
+        from: query.transfer, to: query.destination, departure, arrival: departure + window.ride * minute,
+        metro: true, estimated: true, label: window.label,
+      }];
+    });
+    const options = matchLegs([ride], [...scheduled, ...estimates], minimum);
+    return options.slice(0, 3);
+  }).sort((a, b) => a.second.arrival - b.second.arrival || a.wait - b.wait || a.first.departure - b.first.departure);
+  return matches.length ? { matches } : { reason: "connection" };
+}
+
 export function reverseLookup(train: Leg, scheduled: Leg[], windows: Window[], query: Query): Advice | undefined {
   const { walking, buffer, entry } = query;
   const arriveBy = train.departure - (walking + buffer) * minute;
@@ -263,7 +300,7 @@ export function reverseLookup(train: Leg, scheduled: Leg[], windows: Window[], q
 export function search(query: Query, first: Leg[], second: Leg[], windows: Window[] = []): Outcome {
   const dayStart = instant(query.date, "00:00");
   const dayEnd = dayStart + 1440 * minute;
-  if (query.mode === "reverse") {
+  if (reverseMode(query.mode)) {
     const departures = second.filter((leg) => leg.departure >= dayStart).sort(byDeparture);
     const trains = departures.filter((leg) => leg.departure < dayEnd);
     if (!trains.length) return { trains, reason: "second" };

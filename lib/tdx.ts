@@ -1,5 +1,5 @@
 import { metroTransfer } from "./demo.ts";
-import { automaticTransfer, connectMetroLines, highSpeedHubs, legsBetween, instant, minute, offsetDate, parseClock, railRuns, routeExists, search, searchDirect, searchRailAutomatically, taipeiDate, type Catalog, type Leg, type Outcome, type Query, type RawTrain, type Window } from "./journey.ts";
+import { automaticTransfer, connectMetroLines, highSpeedHubs, legsBetween, instant, minute, offsetDate, parseClock, railRuns, routeExists, search, searchDirect, searchRailAutomatically, searchToMetro, taipeiDate, type Catalog, type Leg, type Outcome, type Query, type RawTrain, type Window } from "./journey.ts";
 
 const api = "https://tdx.transportdata.tw/api/basic";
 const stationTTL = 24 * 60 * minute;
@@ -335,12 +335,13 @@ export async function liveSearch(query: Query): Promise<Outcome> {
   }
 
   const hub = highSpeedHubs.find(({ id }) => id === transfer);
-  if (hub && mode === "metroHsr") {
+  if (hub && (mode === "metroHsr" || mode === "reverseHsr")) {
     const [first, second] = await Promise.all([
-      liveMetro(date, origin, hub.metro, hub.id),
+      mode === "reverseHsr" && !query.train ? null : liveMetro(date, origin, hub.metro, hub.id),
       highSpeedLegs(date, hub.id, destination),
     ]);
-    return first.connected ? search(query, first.first, second.filter(inWindow), first.windows) : { reason: "metroRoute" };
+    return !first || first.connected
+      ? search(query, first?.first ?? [], second.filter(inWindow), first?.windows) : { reason: "metroRoute" };
   }
   if (hub && (mode === "railHsr" || mode === "hsrRail")) {
     const [rail, highSpeed] = await Promise.all([
@@ -351,11 +352,21 @@ export async function liveSearch(query: Query): Promise<Outcome> {
       ? search(query, legsBetween(rail, origin, hub.rail), highSpeed.filter(inWindow))
       : search(query, highSpeed, legsBetween(rail, hub.rail, destination).filter(inWindow));
   }
+  if (hub && (mode === "railMetro" || mode === "hsrMetro")) {
+    const [first, metro] = await Promise.all([
+      mode === "railMetro" ? liveRailRuns(date).then((rail) => legsBetween(rail, origin, hub.rail)) : highSpeedLegs(date, origin, hub.id),
+      Promise.all(hub.metro.map((station) => liveMetro(date, station, [destination]))),
+    ]);
+    if (!metro.some(({ connected }) => connected)) return { reason: "metroRoute" };
+    return searchToMetro(query, first, metro.flatMap(({ first }) => first).filter(inWindow),
+      metro.flatMap(({ windows }) => windows));
+  }
 
+  const railHub = highSpeedHubs.find(({ rail }) => rail === transfer);
   const [rail, metro] = await Promise.all([
     liveRailRuns(date),
-    mode === "metro" || (mode === "reverse" && query.train)
-      ? liveMetro(date, origin, [metroTransfer.metroId, "BL12"], transfer) : null,
+    railHub && (mode === "metro" || (mode === "reverse" && query.train))
+      ? liveMetro(date, origin, railHub.metro, transfer) : null,
   ]);
   if (mode === "rail" && transfer === automaticTransfer) return searchRailAutomatically(query, rail);
   if (metro && !metro.connected) return { reason: "metroRoute" };

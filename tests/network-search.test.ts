@@ -42,6 +42,26 @@ test("uses the corresponding platform IDs and minimum transfer time in both rail
   }
 });
 
+test("finds Metro departures after a TRA or THSR arrival and reverses a high-speed connection", () => {
+  const rail: Query = { ...base, mode: "railMetro", origin: "1020", transfer: "H1010", destination: "BL11", time: "08:20" };
+  const hsr: Query = { ...rail, mode: "hsrMetro", origin: "H1040" };
+  for (const query of [rail, hsr]) {
+    assert.equal(routeExists(demoCatalog, query), true);
+    const [trip] = demoSearch(query).matches!;
+    assert.equal(trip.second.from, "BL07");
+    assert.equal(trip.second.to, "BL11");
+    assert.ok(trip.second.departure >= trip.first.arrival + (query.walking + query.buffer) * 60_000);
+    assert.equal(trip.first.highSpeed === true, query.mode === "hsrMetro");
+  }
+
+  const request: Query = { ...base, mode: "reverseHsr", origin: "BL11", transfer: "H1010", destination: "H1040" };
+  const [train] = demoSearch(request).trains!;
+  const result = demoSearch({ ...request, train: `${train.serviceDate}/${train.number}` });
+  assert.equal(result.advice?.train.highSpeed, true);
+  assert.equal(result.advice?.metro.from, "BL11");
+  assert.ok(result.advice!.metro.arrival <= result.advice!.arriveBy);
+});
+
 test("reads TDX timetable-shaped responses without mixing TRA and THSR IDs", async (t) => {
   const oldId = process.env.TDX_CLIENT_ID;
   const oldSecret = process.env.TDX_CLIENT_SECRET;
