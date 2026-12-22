@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { demoCatalog, demoSearch, sample } from "../lib/demo.ts";
-import { connectMetroLines, instant, metroChangeWait, type Leg, type Query } from "../lib/journey.ts";
+import { connectMetroLines, connectMetroServices, instant, metroChangeWait, reverseLookup, searchDirect, type Leg, type Query, type Window } from "../lib/journey.ts";
 import { journeySummary } from "../lib/journey-summary.ts";
 
 const date = "2026-12-10";
@@ -47,4 +47,38 @@ test("includes a connection exactly at the walking deadline and rejects a differ
   assert.equal(metroChangeWait(connectMetroLines([feeder], [ride], 4)[0].metroChange!), 0);
   assert.deepEqual(connectMetroLines([feeder], [ride], 5), []);
   assert.deepEqual(connectMetroLines([{ ...feeder, to: "R12" }], [ride], 4), []);
+});
+
+test("estimates both Metro lines using the intersecting bands and counts both headways", () => {
+  const green: Window = { start: at("06:00"), end: at("23:00"), headway: 5, ride: 3, label: "松山新店線" };
+  const red: Window = { start: at("06:00"), end: at("23:00"), headway: 6, ride: 3, label: "淡水信義線" };
+  const metro = connectMetroServices({ first: [], windows: [green] }, { first: [], windows: [red] }, "G15", "R11", "1040", 4);
+  assert.equal(metro.windows.length, 1);
+  const train: Leg = { from: "1040", to: "1210", departure: at("09:00"), arrival: at("10:03"), label: "自強號" };
+  const advice = reverseLookup(train, metro.first, metro.windows, query)!;
+  assert.equal(advice.stationBy, at("08:24"));
+  assert.equal(advice.metro.arrival, at("08:47"));
+  assert.equal(advice.ride, 6);
+  assert.equal(advice.wait, 5);
+  assert.equal(metroChangeWait(advice.metro.metroChange!), 6);
+  assert.ok(advice.metro.metroChange?.incoming.estimated && advice.metro.metroChange.outgoing.estimated);
+  const forward = searchDirect({ ...query, mode: "metroDirect", destination: "1040" }, metro.first, metro.windows).itineraries!;
+  assert.ok("direct" in forward[0] && forward[0].direct.arrival === at("08:53"));
+
+  const tooLate = connectMetroServices(
+    { first: [], windows: [{ ...green, start: at("08:40") }] },
+    { first: [], windows: [{ ...red, end: at("08:49") }] }, "G15", "R11", "1040", 4,
+  );
+  assert.deepEqual(tooLate.windows, []);
+});
+
+test("reserves the first headway when a cross-line trip connects to a scheduled Metro train", () => {
+  const green: Window = { start: at("06:00"), end: at("23:00"), headway: 5, ride: 3, label: "松山新店線" };
+  const red: Leg = { from: "R11", to: "1040", departure: at("08:44"), arrival: at("08:47"), label: "淡水信義線", metro: true };
+  const metro = connectMetroServices({ first: [], windows: [green] }, { first: [red], windows: [] }, "G15", "R11", "1040", 4);
+  const train: Leg = { from: "1040", to: "1210", departure: at("09:00"), arrival: at("10:03"), label: "自強號" };
+  const advice = reverseLookup(train, metro.first, metro.windows, query)!;
+  assert.equal(advice.stationBy, at("08:30"));
+  assert.equal(advice.wait, 5);
+  assert.equal(advice.metro.metroChange?.outgoing.estimated, undefined);
 });

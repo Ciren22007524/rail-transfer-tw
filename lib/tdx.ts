@@ -1,5 +1,5 @@
 import { metroTransfer } from "./demo.ts";
-import { automaticTransfer, connectMetroLines, highSpeedHubs, legsBetween, instant, minute, offsetDate, parseClock, railRuns, routeExists, search, searchDirect, searchRailAutomatically, searchToMetro, taipeiDate, type Catalog, type Leg, type Outcome, type Query, type RawTrain, type Window } from "./journey.ts";
+import { automaticTransfer, connectMetroServices, highSpeedHubs, legsBetween, instant, minute, offsetDate, parseClock, railRuns, routeExists, search, searchDirect, searchRailAutomatically, searchToMetro, taipeiDate, type Catalog, type Leg, type Outcome, type Query, type RawTrain, type Window } from "./journey.ts";
 
 const api = "https://tdx.transportdata.tw/api/basic";
 const stationTTL = 24 * 60 * minute;
@@ -263,9 +263,13 @@ async function liveMetro(date: string, origin: string, destinations: readonly st
         liveMetroLeg(routes, date, origin, from),
         liveMetroLeg(routes, date, to, destination),
       ]);
-      return connectMetroLines(incoming.first.map((ride) => ({ ...ride, to })), outgoing.first, walking);
+      return connectMetroServices(incoming, outgoing, origin, to, destination, walking);
     }));
-    return { first: joined.flat(), windows: [], connected: direct.connected || connections.length > 0 };
+    return {
+      first: joined.flatMap(({ first }) => first),
+      windows: joined.flatMap(({ windows }) => windows),
+      connected: direct.connected || connections.length > 0,
+    };
   }));
   return {
     first: options.flatMap(({ first }) => resultDestination ? first.map((leg) => ({ ...leg, to: resultDestination })) : first),

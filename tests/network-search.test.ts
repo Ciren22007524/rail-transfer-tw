@@ -88,22 +88,32 @@ test("reads TDX timetable-shaped responses without mixing TRA and THSR IDs", asy
   const station = (StationID: string, Zh_tw: string) => ({ StationID, StationName: { Zh_tw } });
   const stop = (StationID: string, StopSequence: number, ArrivalTime: string, DepartureTime: string) =>
     ({ StationID, StopSequence, ArrivalTime, DepartureTime });
-  const metroStations = [station("BL11", "西門"), station("BL07", "板橋")];
+  const blue = [station("BL11", "西門"), station("BL07", "板橋")];
+  const green = [station("G15", "松江南京"), station("G14", "中山")];
+  const red = [station("R11", "中山"), station("R10", "台北車站")];
+  const line = (LineID: string, stations: typeof blue) => ({
+    RouteID: `${LineID}1`, LineID, Direction: 1, Stations: stations.map((item, index) => ({ ...item, Sequence: index + 1 })),
+  });
   t.mock.method(globalThis, "fetch", async (input: string | URL) => {
     const path = new URL(input).pathname;
     if (path.endsWith("/token")) return Response.json({ access_token: "fixture", expires_in: 900 });
     if (path.endsWith("TRA/Station")) return Response.json({ Stations: [station("1020", "松山"), station("1080", "板橋")] });
     if (path.endsWith("THSR/Station")) return Response.json([station("1010", "板橋"), station("1040", "台中")]);
-    if (path.endsWith("Station/TRTC")) return Response.json(metroStations);
-    if (path.endsWith("StationOfRoute/TRTC")) return Response.json([{
-      RouteID: "BL1", LineID: "BL", Direction: 1, Stations: metroStations.map((item, index) => ({ ...item, Sequence: index + 1 })),
-    }]);
-    if (path.endsWith("StationTimeTable/TRTC")) return Response.json(metroStations.map(({ StationID }, index) => ({
+    if (path.endsWith("Station/TRTC")) return Response.json([...blue, ...green, ...red]);
+    if (path.endsWith("StationOfRoute/TRTC")) return Response.json([line("BL", blue), line("G", green), line("R", red)]);
+    if (path.endsWith("StationTimeTable/TRTC")) return Response.json(blue.map(({ StationID }, index) => ({
       StationID, RouteID: "BL1", Direction: 1, ServiceDate: date, Timetables: [{
         TripID: "1", DepartureTime: index === 0 ? "08:35" : "08:48", ArrivalTime: index === 0 ? "08:34" : "08:48",
       }],
     })));
-    if (/S2STravelTime\/TRTC|Frequency\/TRTC/.test(path)) return Response.json([]);
+    if (path.endsWith("S2STravelTime/TRTC")) return Response.json([
+      { RouteID: "G1", Direction: 1, TravelTimes: [{ FromStationID: "G15", ToStationID: "G14", RunTime: 180 }] },
+      { RouteID: "R1", Direction: 1, TravelTimes: [{ FromStationID: "R11", ToStationID: "R10", RunTime: 180 }] },
+    ]);
+    if (path.endsWith("Frequency/TRTC")) return Response.json(["G1", "R1"].map((RouteID, index) => ({
+      RouteID, Direction: 1, ServiceDays: { Thursday: 1 },
+      Headways: [{ StartTime: "06:00", EndTime: "23:00", MaxHeadwayMins: 5 + index }],
+    })));
     if (path.includes("THSR/DailyTimetable")) return Response.json(path.endsWith(date) ? [{
       DailyTrainInfo: { TrainNo: "803" }, StopTimes: [stop("1010", 1, "", "09:04"), stop("1040", 2, "09:55", "")],
     }] : []);
@@ -116,4 +126,9 @@ test("reads TDX timetable-shaped responses without mixing TRA and THSR IDs", asy
   assert.equal(result.matches?.[0].second.to, "H1040");
   const direct = await liveSearch({ ...base, mode: "hsr", origin: "H1010", transfer: noTransfer, destination: "H1040" });
   assert.equal(direct.itineraries?.length, 1);
+  const cross = await liveSearch({ ...base, mode: "metroDirect", origin: "G15", transfer: noTransfer, destination: "R10" });
+  const estimated = cross.itineraries?.[0];
+  assert.ok(estimated && "direct" in estimated && estimated.direct.estimated);
+  assert.equal(estimated.direct.metroChange?.outgoing.from, "R11");
+  assert.equal(estimated.direct.arrival, at("08:53"));
 });

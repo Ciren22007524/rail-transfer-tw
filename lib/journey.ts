@@ -29,6 +29,7 @@ type Ride = {
   metro?: boolean;
   highSpeed?: boolean;
   estimated?: boolean;
+  originWait?: number;
 };
 export type MetroChange = { incoming: Ride; outgoing: Ride; walking: number };
 export type Leg = Ride & { metroChange?: MetroChange };
@@ -45,14 +46,63 @@ export function connectMetroLines(incoming: Ride[], outgoing: Ride[], walking: n
     // For a given second train, the latest feasible feeder leaves the most time at the origin.
     const feeder = byLatestDeparture.find((ride) => ride.to === next.from && ride.arrival <= deadline);
     if (!feeder) return [];
-    return [{
-      from: feeder.from, to: next.to, departure: feeder.departure, arrival: next.arrival,
-      label: `${feeder.label} → ${next.label}`, metro: true, estimated: feeder.estimated || next.estimated,
-      metroChange: { incoming: feeder, outgoing: next, walking },
-    }];
+    return [joinMetroRides(feeder, next, walking)];
   });
 }
-export type Window = { start: number; end: number; headway: number; ride: number; label: string };
+function joinMetroRides(incoming: Ride, outgoing: Ride, walking: number): Leg {
+  return {
+    from: incoming.from, to: outgoing.to, departure: incoming.departure, arrival: outgoing.arrival,
+    label: `${incoming.label} → ${outgoing.label}`, metro: true, estimated: incoming.estimated || outgoing.estimated,
+    originWait: incoming.originWait, metroChange: { incoming, outgoing, walking },
+  };
+}
+
+type MetroBand = { start: number; end: number; headway: number; ride: number; label: string };
+export type Window = MetroBand & {
+  change?: { station: string; walking: number; incoming: MetroBand; outgoing: MetroBand };
+};
+type MetroService = { first: Leg[]; windows: Window[] };
+
+function windowRide(window: Window, from: string, to: string, departure: number): Leg {
+  const change = window.change;
+  if (change) {
+    const incoming = windowRide(change.incoming, from, change.station, departure);
+    const goesAt = incoming.arrival + (change.walking + change.outgoing.headway) * minute;
+    return joinMetroRides(incoming, windowRide(change.outgoing, change.station, to, goesAt), change.walking);
+  }
+  return {
+    from, to, departure, arrival: departure + window.ride * minute,
+    metro: true, estimated: true, originWait: window.headway, label: window.label,
+  };
+}
+
+export function connectMetroServices(incoming: MetroService, outgoing: MetroService, origin: string, interchange: string,
+  destination: string, walking: number): MetroService {
+  const feeders = incoming.first.map((leg) => ({ ...leg, to: interchange }));
+  const fixed = connectMetroLines(feeders, outgoing.first, walking);
+  const startEstimated = outgoing.first.flatMap((next) => incoming.windows.flatMap((band) => {
+    const departure = Math.min(next.departure - (walking + band.ride) * minute, band.end - minute);
+    if (departure - band.headway * minute < band.start) return [];
+    return [joinMetroRides(windowRide(band, origin, interchange, departure), next, walking)];
+  }));
+  const endEstimated = feeders.flatMap((first) => outgoing.windows.flatMap((band) => {
+    const departure = Math.max(first.arrival + walking * minute, band.start) + band.headway * minute;
+    if (departure >= band.end) return [];
+    return [joinMetroRides(first, windowRide(band, interchange, destination, departure), walking)];
+  }));
+  const windows = incoming.windows.flatMap((from) => outgoing.windows.flatMap((to) => {
+    // Limit the first boarding to times for which the second line's full headway is usable.
+    const beforeChange = from.ride + walking;
+    const start = Math.max(from.start, to.start - (beforeChange + from.headway) * minute);
+    const end = Math.min(from.end, to.end - (beforeChange + to.headway) * minute);
+    if (start + from.headway * minute >= end) return [];
+    return [{
+      start, end, headway: from.headway, ride: beforeChange + to.headway + to.ride,
+      label: `${from.label} → ${to.label}`, change: { station: interchange, walking, incoming: from, outgoing: to },
+    }];
+  }));
+  return { first: [...fixed, ...startEstimated, ...endEstimated], windows };
+}
 type ConnectionOptions = { spareMinutes: number; backup?: Leg };
 export type Match = { first: Leg; second: Leg; wait: number } & ConnectionOptions;
 export type Itinerary = Match | { direct: Leg };
@@ -187,14 +237,21 @@ function recoverFirst(legs: Leg[], recovery: Query["recovery"]) {
 }
 
 const byDeparture = (a: Leg, b: Leg) => a.departure - b.departure || a.arrival - b.arrival;
+const platformBy = (leg: Leg) => leg.departure - (leg.originWait ?? 0) * minute;
+const originReady = (leg: Leg, entry: number) => leg.originWait ? platformBy(leg) - entry * minute : leg.departure;
+function ridingMinutes(leg: Leg) {
+  const rides = leg.metroChange ? [leg.metroChange.incoming, leg.metroChange.outgoing] : [leg];
+  return Math.ceil(rides.reduce((elapsed, ride) => elapsed + ride.arrival - ride.departure, 0) / minute);
+}
 const sameTrain = (a: Leg, b: Leg) => !!a.number && !!b.number &&
   Boolean(a.highSpeed) === Boolean(b.highSpeed) && trainKey(a) === trainKey(b);
 
-function nextTrain(trains: Leg[], index: number, incoming?: Leg) {
+function nextTrain(trains: Leg[], index: number, incoming?: Leg, readyAt = -Infinity) {
   const planned = trains[index];
   for (let next = index + 1; next < trains.length; next++) {
     const candidate = trains[next];
     if (candidate.departure > planned.departure && candidate.from === planned.from && candidate.to === planned.to &&
+        platformBy(candidate) >= readyAt &&
         !sameTrain(candidate, planned) &&
         (!incoming || incoming.metro || !sameTrain(incoming, candidate))) return candidate;
   }
@@ -204,16 +261,18 @@ export function matchLegs(first: Leg[], second: Leg[], minimum: number): Match[]
   const departures = [...second].sort(byDeparture);
   return first.flatMap((incoming) => departures.flatMap((outgoing, index) => {
     const gap = outgoing.departure - incoming.arrival;
-    if (gap < minimum * minute || (!incoming.metro && sameTrain(incoming, outgoing))) return [];
+    const readyAt = incoming.arrival + minimum * minute;
+    if (platformBy(outgoing) < readyAt || (!incoming.metro && sameTrain(incoming, outgoing))) return [];
     return [{
       first: incoming, second: outgoing, wait: Math.round(gap / minute),
-      spareMinutes: Math.floor(gap / minute - minimum), backup: nextTrain(departures, index, incoming),
+      spareMinutes: Math.floor((platformBy(outgoing) - readyAt) / minute),
+      backup: nextTrain(departures, index, incoming, readyAt),
     }];
   })).sort((a, b) => a.second.arrival - b.second.arrival || a.wait - b.wait || a.first.departure - b.first.departure);
 }
 
 function estimatedTrips(windows: Window[], earliest: number, second: Leg[], query: Query): Leg[] {
-  const trips = new Map<number, Leg>();
+  const trips = new Map<string, Leg>();
   const entry = query.entry * minute;
   const connection = (query.walking + query.buffer) * minute;
   for (const train of second) {
@@ -224,10 +283,8 @@ function estimatedTrips(windows: Window[], earliest: number, second: Leg[], quer
       const departure = Math.min(arriveBy - window.ride * minute, window.end - minute);
       const stationBy = departure - window.headway * minute - entry;
       if (stationBy < earliest || stationBy + entry < window.start) continue;
-      trips.set(departure, {
-        from: query.origin, to: query.transfer, metro: true, estimated: true,
-        label: window.label, departure, arrival: departure + window.ride * minute,
-      });
+      const leg = windowRide(window, query.origin, query.transfer, departure);
+      trips.set(legKey(leg), leg);
     }
   }
   return [...trips.values()];
@@ -239,14 +296,11 @@ export function searchDirect(query: Query, scheduled: Leg[], windows: Window[] =
   const estimated: Leg[] = windows.flatMap((window) => {
     const departure = Math.max(earliest + query.entry * minute, window.start) + window.headway * minute;
     if (departure >= window.end) return [];
-    return [{
-      from: query.origin, to: query.destination, departure, arrival: departure + window.ride * minute,
-      metro: true, estimated: true, label: window.label,
-    }];
+    return [windowRide(window, query.origin, query.destination, departure)];
   });
   const distinct = new Map<string, Leg>();
   for (const leg of [...scheduled, ...estimated]) {
-    if (leg.departure < earliest || leg.departure >= end) continue;
+    if (originReady(leg, query.entry) < earliest || leg.departure >= end) continue;
     const key = [leg.departure, leg.arrival, leg.number, leg.label].join("/");
     if (!distinct.has(key)) distinct.set(key, leg);
   }
@@ -267,10 +321,7 @@ export function searchToMetro(query: Query, first: Leg[], scheduled: Leg[], wind
     const estimates = windows.flatMap((window) => {
       const departure = Math.max(ready, window.start) + window.headway * minute;
       if (departure >= window.end) return [];
-      return [{
-        from: query.transfer, to: query.destination, departure, arrival: departure + window.ride * minute,
-        metro: true, estimated: true, label: window.label,
-      }];
+      return [windowRide(window, query.transfer, query.destination, departure)];
     });
     const options = matchLegs([ride], [...scheduled, ...estimates], minimum);
     return options.slice(0, 3);
@@ -282,13 +333,12 @@ export function reverseLookup(train: Leg, scheduled: Leg[], windows: Window[], q
   const { walking, buffer, entry } = query;
   const arriveBy = train.departure - (walking + buffer) * minute;
   const last = scheduled.filter((leg) => leg.arrival <= arriveBy)
-    .sort((a, b) => b.departure - a.departure || a.arrival - b.arrival)[0];
+    .sort((a, b) => platformBy(b) - platformBy(a) || a.arrival - b.arrival)[0];
   const common = { train, arriveBy, walking, buffer, entry };
-  const rides = last?.metroChange ? [last.metroChange.incoming, last.metroChange.outgoing] : last ? [last] : [];
   let latest: Advice | undefined = last ? {
-    ...common, metro: last, stationBy: last.departure - entry * minute, wait: 0,
+    ...common, metro: last, stationBy: platformBy(last) - entry * minute, wait: last.originWait ?? 0,
     spareMinutes: Math.floor((arriveBy - last.arrival) / minute),
-    ride: Math.ceil(rides.reduce((elapsed, ride) => elapsed + ride.arrival - ride.departure, 0) / minute),
+    ride: ridingMinutes(last),
   } : undefined;
 
   for (const window of windows) {
@@ -297,13 +347,10 @@ export function reverseLookup(train: Leg, scheduled: Leg[], windows: Window[], q
     const departure = Math.min(arriveBy - ride * minute, window.end - minute);
     const stationBy = departure - (wait + entry) * minute;
     if (stationBy + entry < window.start || (latest && stationBy <= latest.stationBy)) continue;
+    const metro = windowRide(window, query.origin, query.transfer, departure);
     latest = {
-      ...common, stationBy, ride, wait,
+      ...common, stationBy, ride: ridingMinutes(metro), wait, metro,
       spareMinutes: Math.floor((arriveBy - departure - ride * minute) / minute),
-      metro: {
-        from: query.origin, to: query.transfer, metro: true, estimated: true,
-        label: window.label, departure, arrival: departure + ride * minute,
-      },
     };
   }
   return latest;
@@ -325,7 +372,7 @@ export function search(query: Query, first: Leg[], second: Leg[], windows: Windo
   }
   const earliest = instant(query.date, query.time);
   const validSecond = second.filter((leg) => leg.departure >= earliest && (!query.express || leg.express || leg.highSpeed));
-  const validFirst = first.filter((leg) => leg.departure >= earliest && leg.departure < dayEnd);
+  const validFirst = first.filter((leg) => originReady(leg, query.entry) >= earliest && leg.departure < dayEnd);
   const metroFeeder = query.mode === "metro" || query.mode === "metroHsr";
   if (!metroFeeder && !validFirst.length) return { reason: "first" };
   if (!validSecond.length) return { reason: "second" };
