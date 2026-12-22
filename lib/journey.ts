@@ -118,8 +118,9 @@ export type Query = {
   buffer: number;
   entry: number;
   train?: string;
+  recovery?: { firstKey: string; minutes: number };
 };
-export type RoutePreferences = Omit<Query, "date" | "time" | "train">;
+export type RoutePreferences = Omit<Query, "date" | "time" | "train" | "recovery">;
 
 export function routePreferences(query: RoutePreferences): RoutePreferences {
   const { mode, origin, transfer, destination, express, minimum, walking, buffer, entry } = query;
@@ -172,6 +173,17 @@ export type Outcome = {
 };
 export function trainKey(leg: Leg) {
   return `${leg.serviceDate}/${leg.number}`;
+}
+
+export function legKey(leg: Leg) {
+  return JSON.stringify([leg.from, leg.to, leg.label, leg.number, leg.serviceDate, leg.departure, leg.arrival,
+    leg.metroChange?.outgoing.departure]);
+}
+
+function recoverFirst(legs: Leg[], recovery: Query["recovery"]) {
+  if (!recovery) return legs;
+  return legs.filter((leg) => legKey(leg) === recovery.firstKey)
+    .map((leg) => ({ ...leg, arrival: leg.arrival + recovery.minutes * minute }));
 }
 
 const byDeparture = (a: Leg, b: Leg) => a.departure - b.departure || a.arrival - b.arrival;
@@ -246,7 +258,7 @@ export function searchDirect(query: Query, scheduled: Leg[], windows: Window[] =
 export function searchToMetro(query: Query, first: Leg[], scheduled: Leg[], windows: Window[] = []): Outcome {
   const earliest = instant(query.date, query.time);
   const dayEnd = instant(offsetDate(query.date, 1), "00:00");
-  const eligible = first.filter((ride) => ride.departure >= earliest && ride.departure < dayEnd);
+  const eligible = recoverFirst(first.filter((ride) => ride.departure >= earliest && ride.departure < dayEnd), query.recovery);
   if (!eligible.length) return { reason: "first" };
   if (!scheduled.length && !windows.length) return { reason: "metro" };
   const minimum = query.walking + query.buffer;
@@ -325,7 +337,9 @@ export function search(query: Query, first: Leg[], second: Leg[], windows: Windo
     validFirst.push(...estimatedTrips(activeWindows, earliest, validSecond, query)
       .filter((leg) => leg.departure < dayEnd));
   }
-  const matches = matchLegs(validFirst, validSecond, query.mode === "rail" ? query.minimum : query.walking + query.buffer);
+  const feeders = recoverFirst(validFirst, query.recovery);
+  if (query.recovery && !feeders.length) return { reason: "first" };
+  const matches = matchLegs(feeders, validSecond, query.mode === "rail" ? query.minimum : query.walking + query.buffer);
   return matches.length ? { matches } : { reason: "connection" };
 }
 

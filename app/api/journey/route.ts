@@ -1,5 +1,5 @@
 import { demoCatalog, demoSearch } from "../../../lib/demo";
-import { instant, isRoutePreferences, routeExists, taipeiDate, type Query } from "../../../lib/journey";
+import { automaticTransfer, directMode, instant, isRoutePreferences, reverseMode, routeExists, taipeiDate, type Query } from "../../../lib/journey";
 import { dataSource, liveCatalog, liveSearch, QueryError } from "../../../lib/tdx";
 
 export const runtime = "nodejs";
@@ -27,6 +27,11 @@ function validate(value: unknown): Query {
       (q.train !== undefined && (typeof q.train !== "string" || !/^20\d\d-\d\d-\d\d\/[A-Za-z0-9]{1,12}$/.test(q.train)))) {
     throw new QueryError("請檢查車站、日期與時間。轉乘設定可輸入 0 至 120 分鐘。");
   }
+  if (q.recovery !== undefined && (
+    !q.recovery || typeof q.recovery.firstKey !== "string" || !q.recovery.firstKey || q.recovery.firstKey.length > 500 ||
+    !Number.isInteger(q.recovery.minutes) || q.recovery.minutes < 0 || q.recovery.minutes > 180 ||
+    directMode(q.mode) || reverseMode(q.mode) || q.transfer === automaticTransfer
+  )) throw new QueryError("請輸入 0 至 180 分鐘，並指定要重算的轉乘行程。");
   return q;
 }
 

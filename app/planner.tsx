@@ -11,6 +11,7 @@ import { journeyCalendar } from "../lib/journey-calendar";
 import { journeySummary, type SummaryOptions } from "../lib/journey-summary";
 import { sharedJourneyUrl } from "../lib/shared-journey";
 import Favorites from "./favorites";
+import DelayCheck from "./delay-check";
 
 const official = "https://www.railway.gov.tw/tra-tip-web/tip/tip001/tip121/query";
 const hsrBooking = "https://irs.thsrc.com.tw/IMINT/";
@@ -216,7 +217,8 @@ function BackupTrain({ backup, date }: { backup?: Leg; date: string }) {
   </div>;
 }
 
-function TripCard({ trip, best, date, name, demo }: SummaryOptions & { trip: Itinerary; best: boolean }) {
+function TripCard({ trip, best, query, name, demo }: Omit<SummaryOptions, "date"> & { trip: Itinerary; best: boolean; query: Query }) {
+  const { date } = query;
   const connection = "direct" in trip ? null : trip;
   const first = "direct" in trip ? trip.direct : trip.first;
   const last = "direct" in trip ? trip.direct : trip.second;
@@ -235,6 +237,7 @@ function TripCard({ trip, best, date, name, demo }: SummaryOptions & { trip: Iti
       <RideTimeline leg={last} date={date} name={name} />
       <BackupTrain backup={connection.backup} date={date} /></>}
     </div>
+    {connection && <DelayCheck match={connection} query={query} name={name} />}
     <TripActions trip={trip} date={date} name={name} demo={demo} />
   </article>;
 }
@@ -404,7 +407,7 @@ export default function Planner({ today, source }: { today: string; source: "dem
     {visibleTrips.slice(0, limit).map((trip, index) => <TripCard key={"direct" in trip
       ? `direct/${trainKey(trip.direct)}/${trip.direct.departure}/${trip.direct.arrival}/${index}`
       : `${trip.first.number ?? "m"}/${trip.first.departure}/${trip.second.number}/${trip.second.departure}/${index}`}
-      trip={trip} best={index === 0} date={result.query.date} name={name} demo={source === "demo"} />)}
+      trip={trip} best={index === 0} query={result.query} name={name} demo={source === "demo"} />)}
     {limit < visibleTrips.length && <button className="secondary-button more" type="button" onClick={() => setLimit((count) => count + pageSize)}>顯示更多行程 <ChevronDown size={16} /></button>}
   </> : <div className="empty">
     <Info size={29} aria-hidden="true" />
