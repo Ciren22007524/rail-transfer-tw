@@ -1,14 +1,17 @@
-import { automaticTransfer, connectMetroLines, instant, legsBetween, minute, offsetDate, search, searchRailAutomatically, type Catalog, type Leg, type Outcome, type Query, type RailRun, type Window } from "./journey.ts";
+import { automaticTransfer, connectMetroLines, highSpeedHubs, instant, legsBetween, minute, offsetDate, search, searchDirect, searchRailAutomatically, type Catalog, type Leg, type Outcome, type Query, type RailRun, type Window } from "./journey.ts";
+import { demoHighSpeed, demoHighSpeedStations, demoMetroStations, demoMetroTrips } from "./demo-network.ts";
 
 const songjiangRoute = { origin: "G15", interchange: "R11", walking: 4 };
 
 export const demoCatalog: Catalog = {
   rail: [
-    { id: "1040", name: "臺北" }, { id: "1020", name: "松山" }, { id: "1080", name: "板橋" },
+    { id: "1040", name: "臺北" }, { id: "1020", name: "松山" }, { id: "1080", name: "板橋" }, { id: "1030", name: "南港" },
     { id: "1210", name: "新竹" }, { id: "3230", name: "豐原" }, { id: "3240", name: "栗林" }, { id: "3260", name: "頭家厝" },
     { id: "3300", name: "臺中" },
   ],
   metro: [{ id: "R12", name: "雙連" }, { id: "R11", name: "中山" }, { id: songjiangRoute.origin, name: "松江南京" }],
+  metroAll: demoMetroStations,
+  hsr: demoHighSpeedStations,
 };
 export const metroTransfer = { metroId: "R10", railId: "1040", walking: 8 };
 export const sample: Query = {
@@ -28,8 +31,16 @@ const rows = [
   ["1040", "1210", "09:00", "10:03", "117", "自強號"],
   ["1040", "1210", "09:28", "10:35", "119", "自強號"],
   ["1040", "1210", "09:46", "11:02", "1163", "區間車"],
+  ["1020", "1080", "08:23", "08:42", "1137", "區間車"],
+  ["1080", "1020", "10:51", "11:10", "1154", "區間車"],
 ];
 export function demoSearch(query: Query): Outcome {
+  if (query.mode === "hsr") return searchDirect(query, demoHighSpeed(query.date, query.origin, query.destination));
+  if (query.mode === "metroDirect") {
+    const rides = demoMetroTrips(query.date, query.origin, query.destination);
+    return rides.length ? searchDirect(query, rides) : { reason: "metroRoute" };
+  }
+
   const runs: RailRun[] = [query.date, offsetDate(query.date, 1)].flatMap((serviceDate) =>
     rows.filter((row) => serviceDate === query.date || row[2] === "00:10").map(([from, to, depart, arrive, number, label]) => {
       const stop = (id: string, arrival: string, departure: string) => ({
@@ -44,6 +55,16 @@ export function demoSearch(query: Query): Outcome {
       return { number, label, serviceDate, express: label === "自強號", stops };
     }),
   );
+  if (query.mode === "metroHsr" || query.mode === "railHsr" || query.mode === "hsrRail") {
+    const hub = highSpeedHubs.find(({ id }) => id === query.transfer);
+    if (!hub) return { reason: "first" };
+    if (query.mode === "hsrRail") {
+      return search(query, demoHighSpeed(query.date, query.origin, hub.id), legsBetween(runs, hub.rail, query.destination));
+    }
+    const first = query.mode === "railHsr" ? legsBetween(runs, query.origin, hub.rail) :
+      hub.metro.flatMap((station) => demoMetroTrips(query.date, query.origin, station));
+    return search(query, first, demoHighSpeed(query.date, hub.id, query.destination));
+  }
   if (query.mode === "rail" && query.transfer === automaticTransfer) return searchRailAutomatically(query, runs);
   const second = legsBetween(runs, query.transfer, query.destination);
   if (query.mode === "rail") {

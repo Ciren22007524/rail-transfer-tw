@@ -26,7 +26,8 @@ export function journeySummary(trip: Itinerary | Advice, { date, name, demo }: S
   if (demo) lines.unshift("【示範資料，請勿用於實際搭乘】");
 
   if ("direct" in trip) {
-    lines.push(`直達｜${legLine(trip.direct)}`);
+    if (trip.direct.metroChange) lines.push(...rideLines(trip.direct));
+    else lines.push(`直達｜${legLine(trip.direct)}`);
   } else if ("train" in trip) {
     const estimate = trip.metro.estimated ? "（預估）" : "";
     lines.push(
