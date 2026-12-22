@@ -2,12 +2,11 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Bookmark, ChevronDown, Trash2 } from "lucide-react";
-import { automaticTransfer, isRoutePreferences, routePreferences, type RoutePreferences } from "../lib/journey";
+import { automaticTransfer, isRoutePreferences, noTransfer, queryModes, routePreferences, type RoutePreferences } from "../lib/journey";
 
 type Favorite = { name: string; route: RoutePreferences; savedAt: number };
 const storagePrefix = "rail-transfer-tw:favorites:v1:";
 const nameLimit = 50;
-const modeNames = { rail: "台鐵", metro: "捷運轉台鐵", reverse: "反查時間" };
 
 function readFavorites(): Favorite[] {
   const favorites: Favorite[] = [];
@@ -130,7 +129,7 @@ export default function Favorites({ current, canUseRoute, onApply, stationName }
           return <li className="favorite-row" key={favorite.name}>
             <div className="favorite-description">
               <strong>{favorite.name}</strong>
-              <span>{modeNames[route.mode]} · {stationName(route.origin)} → {transfer} → {stationName(route.destination)}</span>
+              <span>{queryModes[route.mode].label} · {stationName(route.origin)} → {route.transfer !== noTransfer && <>{transfer} → </>}{stationName(route.destination)}</span>
             </div>
             <button className="favorite-apply" type="button" onClick={() => apply(favorite)} aria-label={`套用 ${favorite.name}`}>套用</button>
             <button className="favorite-remove" type="button" onClick={() => remove(favorite)} aria-label={`刪除 ${favorite.name}`} title="刪除收藏">

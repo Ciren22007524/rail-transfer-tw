@@ -1,5 +1,5 @@
 import { demoCatalog, demoSearch } from "../../../lib/demo";
-import { instant, isRoutePreferences, taipeiDate, type Query } from "../../../lib/journey";
+import { instant, isRoutePreferences, routeExists, taipeiDate, type Query } from "../../../lib/journey";
 import { dataSource, liveCatalog, liveSearch, QueryError } from "../../../lib/tdx";
 
 export const runtime = "nodejs";
@@ -33,7 +33,9 @@ function validate(value: unknown): Query {
 export async function POST(request: Request) {
   try {
     const query = validate(await request.json());
-    return response(dataSource() === "demo" ? demoSearch(query) : await liveSearch(query));
+    if (dataSource() === "live") return response(await liveSearch(query));
+    if (!routeExists(demoCatalog, query)) throw new QueryError("請重新選擇起點、轉乘站與目的地。");
+    return response(demoSearch(query));
   } catch (error) {
     if (error instanceof QueryError) return response({ error: error.message }, 400);
     if (error instanceof SyntaxError) return response({ error: "查詢格式有誤。" }, 400);
