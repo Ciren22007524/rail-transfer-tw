@@ -40,8 +40,8 @@ export function journeySummary(trip: Itinerary | Advice, { date, name, demo }: S
   } else {
     lines.push(
       ...rideLines(trip.first),
-      `${name(trip.second.from)}轉乘｜轉乘間隔 ${trip.wait} 分鐘・${trip.first.estimated ? "預估餘裕" : "轉乘餘裕"} ${trip.spareMinutes} 分鐘`,
-      legLine(trip.second),
+      `${name(trip.second.from)}轉乘｜轉乘間隔 ${trip.wait} 分鐘・${trip.first.estimated || trip.second.estimated ? "預估餘裕" : "轉乘餘裕"} ${trip.spareMinutes} 分鐘`,
+      ...rideLines(trip.second),
       backupLine(trip.backup),
     );
   }

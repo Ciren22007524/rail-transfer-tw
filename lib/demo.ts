@@ -1,4 +1,4 @@
-import { automaticTransfer, connectMetroLines, highSpeedHubs, instant, legsBetween, minute, offsetDate, search, searchDirect, searchRailAutomatically, type Catalog, type Leg, type Outcome, type Query, type RailRun, type Window } from "./journey.ts";
+import { automaticTransfer, connectMetroLines, highSpeedHubs, instant, legsBetween, minute, offsetDate, search, searchDirect, searchRailAutomatically, searchToMetro, type Catalog, type Leg, type Outcome, type Query, type RailRun, type Window } from "./journey.ts";
 import { demoHighSpeed, demoHighSpeedStations, demoMetroStations, demoMetroTrips } from "./demo-network.ts";
 
 const songjiangRoute = { origin: "G15", interchange: "R11", walking: 4 };
@@ -55,9 +55,8 @@ export function demoSearch(query: Query): Outcome {
       return { number, label, serviceDate, express: label === "自強號", stops };
     }),
   );
-  if (query.mode === "metroHsr" || query.mode === "railHsr" || query.mode === "hsrRail") {
-    const hub = highSpeedHubs.find(({ id }) => id === query.transfer);
-    if (!hub) return { reason: "first" };
+  const hub = highSpeedHubs.find(({ id }) => id === query.transfer);
+  if (hub && (query.mode === "metroHsr" || query.mode === "railHsr" || query.mode === "hsrRail" || query.mode === "reverseHsr")) {
     if (query.mode === "hsrRail") {
       return search(query, demoHighSpeed(query.date, query.origin, hub.id), legsBetween(runs, hub.rail, query.destination));
     }
@@ -65,10 +64,21 @@ export function demoSearch(query: Query): Outcome {
       hub.metro.flatMap((station) => demoMetroTrips(query.date, query.origin, station));
     return search(query, first, demoHighSpeed(query.date, hub.id, query.destination));
   }
+  if (hub && (query.mode === "railMetro" || query.mode === "hsrMetro")) {
+    const first = query.mode === "railMetro" ? legsBetween(runs, query.origin, hub.rail) :
+      demoHighSpeed(query.date, query.origin, hub.id);
+    const second = hub.metro.flatMap((station) => demoMetroTrips(query.date, station, query.destination));
+    return second.length ? searchToMetro(query, first, second) : { reason: "metroRoute" };
+  }
   if (query.mode === "rail" && query.transfer === automaticTransfer) return searchRailAutomatically(query, runs);
   const second = legsBetween(runs, query.transfer, query.destination);
   if (query.mode === "rail") {
     return search(query, legsBetween(runs, query.origin, query.transfer), second);
+  }
+  if (query.transfer !== metroTransfer.railId || !demoCatalog.metro.some((station) => station.id === query.origin)) {
+    const railHub = highSpeedHubs.find(({ rail }) => rail === query.transfer);
+    const rides = railHub?.metro.flatMap((station) => demoMetroTrips(query.date, query.origin, station)) ?? [];
+    return rides.length ? search(query, rides, second) : { reason: "metroRoute" };
   }
   const label = "淡水信義線・往象山";
   const ride = query.origin === "R12" ? 5 : 3;
