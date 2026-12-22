@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { demoCatalog, demoSearch, sample } from "../lib/demo.ts";
-import { instant, noTransfer, routeExists, type Query } from "../lib/journey.ts";
+import { instant, legKey, noTransfer, routeExists, type Query } from "../lib/journey.ts";
 import { liveSearch } from "../lib/tdx.ts";
 
 const date = "2026-12-10";
@@ -60,6 +60,18 @@ test("finds Metro departures after a TRA or THSR arrival and reverses a high-spe
   assert.equal(result.advice?.train.highSpeed, true);
   assert.equal(result.advice?.metro.from, "BL11");
   assert.ok(result.advice!.metro.arrival <= result.advice!.arriveBy);
+});
+
+test("recovery keeps the selected feeder and finds a later valid connection", () => {
+  const q = { ...base, time: "07:45" };
+  const [trip] = demoSearch(q).matches!;
+  const recover = (minutes: number) => demoSearch({ ...q, recovery: { minutes, firstKey: legKey(trip.first) } });
+  assert.equal(recover(5).matches?.[0].second.number, "112");
+  const replacement = recover(6).matches?.[0];
+  assert.equal(replacement?.second.number, "118");
+  assert.equal(replacement?.first.number, "2114");
+  assert.equal(replacement?.first.arrival, at("08:16"));
+  assert.equal(demoSearch({ ...q, recovery: { minutes: 6, firstKey: "missing" } }).reason, "first");
 });
 
 test("reads TDX timetable-shaped responses without mixing TRA and THSR IDs", async (t) => {
