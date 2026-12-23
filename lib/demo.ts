@@ -1,9 +1,10 @@
 import { automaticTransfer, connectMetroLines, highSpeedHubs, instant, legsBetween, minute, offsetDate, search, searchDirect, searchRailAutomatically, searchToMetro, type Catalog, type Leg, type Outcome, type Query, type RailRun, type Window } from "./journey.ts";
 import { demoHighSpeed, demoHighSpeedStations, demoMetroStations, demoMetroTrips } from "./demo-network.ts";
+import { networkStations } from "./network.ts";
 
 const songjiangRoute = { origin: "G15", interchange: "R11", walking: 4 };
 
-export const demoCatalog: Catalog = {
+const demoStations = {
   rail: [
     { id: "1040", name: "臺北" }, { id: "1020", name: "松山" }, { id: "1080", name: "板橋" }, { id: "1030", name: "南港" },
     { id: "1210", name: "新竹" }, { id: "3230", name: "豐原" }, { id: "3240", name: "栗林" }, { id: "3260", name: "頭家厝" },
@@ -13,6 +14,7 @@ export const demoCatalog: Catalog = {
   metroAll: demoMetroStations,
   hsr: demoHighSpeedStations,
 };
+export const demoCatalog: Catalog = { ...demoStations, network: networkStations(demoStations) };
 export const metroTransfer = { metroId: "R10", railId: "1040", walking: 8 };
 export const sample: Query = {
   mode: "rail", origin: "3260", transfer: "3230", destination: "1210", date: "",
@@ -52,6 +54,8 @@ export function demoSearch(query: Query): Outcome {
         stops[0].arrival = instant(serviceDate, "08:15");
         stops.unshift(stop("3240", "", "08:14"));
       }
+      if (number === "1137") stops.splice(1, 0, stop("1040", "08:30", "08:31"));
+      if (number === "1154") stops.splice(1, 0, stop("1040", "11:03", "11:04"));
       return { number, label, serviceDate, express: label === "自強號", stops };
     }),
   );

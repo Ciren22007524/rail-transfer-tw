@@ -6,9 +6,10 @@ import {
   FileText, Footprints, Info, Link2, MapPin, Search, TimerReset, TrainFront, TramFront, TriangleAlert,
 } from "lucide-react";
 import { demoCatalog, demoSearch, metroTransfer, sample } from "../lib/demo";
-import { automaticTransfer, directMode, displayTime, filterItineraries, highSpeedHubs, hubTransferMode, isRoutePreferences, metroChangeWait, minimumFilterMargin, minute, noTransfer, queryModes, reverseMode, routeExists, trainKey, type Advice, type Catalog, type Itinerary, type ItineraryFilter, type Leg, type Outcome, type Query, type QueryMode, type RoutePreferences, type Station } from "../lib/journey";
+import { automaticTransfer, directMode, displayTime, endpointMode, filterItineraries, highSpeedHubs, hubTransferMode, isRoutePreferences, metroChangeWait, minimumFilterMargin, minute, noTransfer, queryModes, reverseMode, routeExists, trainKey, type Advice, type Catalog, type Itinerary, type ItineraryFilter, type Leg, type Outcome, type Query, type QueryMode, type RoutePreferences, type Station } from "../lib/journey";
 import { journeyCalendar } from "../lib/journey-calendar";
 import { journeySummary, type SummaryOptions } from "../lib/journey-summary";
+import { includesSystem, type NetworkSystem } from "../lib/network";
 import { sharedJourneyUrl } from "../lib/shared-journey";
 import Favorites from "./favorites";
 import DelayCheck from "./delay-check";
@@ -17,6 +18,7 @@ const official = "https://www.railway.gov.tw/tra-tip-web/tip/tip001/tip121/query
 const hsrBooking = "https://irs.thsrc.com.tw/IMINT/";
 const metroRailHubs = highSpeedHubs.map(({ rail, name, walking }) => ({ id: rail, name, walking }));
 const modeDefaults: Record<QueryMode, Pick<Query, "origin" | "transfer" | "destination" | "time">> = {
+  network: { origin: "X1000", transfer: noTransfer, destination: "X1010", time: "08:00" },
   rail: sample,
   hsr: { origin: "H1000", transfer: noTransfer, destination: "H1070", time: "08:30" },
   metroDirect: { origin: "R11", transfer: noTransfer, destination: "R10", time: "08:30" },
@@ -37,6 +39,7 @@ const errors = {
   metroRoute: { title: "這組車站目前沒有可查的捷運路線", detail: "目前支援同線與部分一次換線路線。請試試其他起訖站。" },
   railAuto: { title: "沒有符合條件的台鐵行程", detail: "試試所有車種、提早出發或換一天查詢。" },
   direct: { title: "這個時段沒有可搭的班次", detail: "請試試較早的出發時間或其他日期。" },
+  network: { title: "查無符合條件的行程", detail: "請試試其他出發時間或車站。" },
 };
 
 function Select({ children, ...props }: React.ComponentProps<"select">) {
@@ -272,7 +275,7 @@ const pageSize = 4;
 export default function Planner({ today, source }: { today: string; source: "demo" | "live" }) {
   const initial = { ...sample, date: today };
   const [query, setQuery] = useState<Query>(initial);
-  const [catalog, setCatalog] = useState<Catalog>(source === "demo" ? demoCatalog : { rail: [], metro: [], metroAll: [], hsr: [] });
+  const [catalog, setCatalog] = useState<Catalog>(source === "demo" ? demoCatalog : { rail: [], metro: [], metroAll: [], hsr: [], network: [] });
   const [catalogError, setCatalogError] = useState("");
   const [result, setResult] = useState<Result | null>(() => source === "demo" ? { query: initial, outcome: demoSearch(initial) } : null);
   const [pending, setPending] = useState(false);
@@ -280,6 +283,7 @@ export default function Planner({ today, source }: { today: string; source: "dem
   const [retryQuery, setRetryQuery] = useState<Query | null>(null);
   const [limit, setLimit] = useState(pageSize);
   const [tripFilter, setTripFilter] = useState<ItineraryFilter>("all");
+  const [systemFilter, setSystemFilter] = useState<NetworkSystem | "all">("all");
   const [advanced, setAdvanced] = useState(false);
   const request = useRef<AbortController | null>(null);
   const results = useRef<HTMLElement>(null);
@@ -360,6 +364,7 @@ export default function Planner({ today, source }: { today: string; source: "dem
         return;
       }
       setTripFilter("all");
+      setSystemFilter("all");
       setResult({ query: submitted, outcome: data });
     } catch {
       if (!controller.signal.aborted) {
@@ -382,7 +387,7 @@ export default function Planner({ today, source }: { today: string; source: "dem
   const railMode = query.mode === "rail";
   const reverse = reverseMode(query.mode);
   const trainSystem = query.mode === "reverseHsr" ? "高鐵" : "台鐵";
-  const direct = directMode(query.mode);
+  const direct = endpointMode(query.mode);
   const usesHub = hubTransferMode(query.mode);
   const hubOptions = usesHub ? highSpeedHubs : metroRailHubs;
   const hub = hubOptions.find(({ id }) => id === query.transfer);
@@ -391,10 +396,11 @@ export default function Planner({ today, source }: { today: string; source: "dem
   const trainChoices = reverse && result?.query.mode === query.mode && result.query.date === query.date &&
     result.query.destination === query.destination && result.query.transfer === query.transfer
     ? result.outcome.trains ?? [] : [];
-  const name: Name = (id) => [...catalog.rail, ...catalog.metro, ...catalog.metroAll, ...catalog.hsr]
+  const name: Name = (id) => [...catalog.rail, ...catalog.metro, ...catalog.metroAll, ...catalog.hsr, ...catalog.network]
     .find((station) => station.id === id)?.name.replace("臺", "台") ?? id;
   const trips = result?.outcome.itineraries ?? result?.outcome.matches ?? [];
-  const visibleTrips = filterItineraries(trips, tripFilter);
+  const visibleTrips = filterItineraries(trips, tripFilter)
+    .filter((trip) => systemFilter === "all" || includesSystem(trip, systemFilter));
   const showFilters = trips.length > 0 && !pending && !error;
   const reason = result?.outcome.reason;
   const routeDate = result?.query.date.replaceAll("-", "/");
@@ -407,13 +413,15 @@ export default function Planner({ today, source }: { today: string; source: "dem
     {visibleTrips.slice(0, limit).map((trip, index) => <TripCard key={"direct" in trip
       ? `direct/${trainKey(trip.direct)}/${trip.direct.departure}/${trip.direct.arrival}/${index}`
       : `${trip.first.number ?? "m"}/${trip.first.departure}/${trip.second.number}/${trip.second.departure}/${index}`}
-      trip={trip} best={index === 0} query={result.query} name={name} demo={source === "demo"} />)}
+      trip={trip} best={index === 0} query={trip.routeQuery ?? result.query} name={name} demo={source === "demo"} />)}
     {limit < visibleTrips.length && <button className="secondary-button more" type="button" onClick={() => setLimit((count) => count + pageSize)}>顯示更多行程 <ChevronDown size={16} /></button>}
   </> : <div className="empty">
     <Info size={29} aria-hidden="true" />
-    <h3>{tripFilter === "direct" ? "這次查詢沒有直達班次" : `這次查詢沒有餘裕滿 ${minimumFilterMargin} 分鐘的轉乘`}</h3>
+    <h3>{systemFilter !== "all" ? "目前沒有符合篩選條件的行程" :
+      tripFilter === "direct" ? "這次查詢沒有直達班次" : `這次查詢沒有餘裕滿 ${minimumFilterMargin} 分鐘的轉乘`}</h3>
     <button className="secondary-button" type="button" onClick={() => {
       selectTripFilter("all");
+      setSystemFilter("all");
       allTrips.current?.focus();
     }}>顯示全部行程</button>
   </div>;
@@ -443,6 +451,7 @@ export default function Planner({ today, source }: { today: string; source: "dem
           <h2 id="form-title"><span className="heading-icon"><MapPin size={19} /></span>規劃行程</h2>
           <Favorites current={query} canUseRoute={canUseRoute} onApply={applyFavorite} stationName={name} />
           <div className="mode-tabs" role="group" aria-label="查詢模式">
+            <button type="button" aria-pressed={query.mode === "network"} onClick={() => switchMode("network")}><Search size={15} />綜合查詢</button>
             <button type="button" aria-pressed={railMode} onClick={() => switchMode("rail")}><TrainFront size={15} />台鐵查詢</button>
             <button type="button" aria-pressed={query.mode === "hsr"} onClick={() => switchMode("hsr")}><TrainFront size={15} />高鐵查詢</button>
             <button type="button" aria-pressed={query.mode === "metroDirect"} onClick={() => switchMode("metroDirect")}><TramFront size={15} />捷運查詢</button>
@@ -509,7 +518,7 @@ export default function Planner({ today, source }: { today: string; source: "dem
         </section>
         <section className="results" ref={results} aria-labelledby="results-title" aria-busy={pending}>
           <div className="results-heading">
-            <h2 id="results-title"><span className="heading-icon"><Clock3 size={19} /></span>{reverse ? "反查結果" : "行程結果"}{showFilters && <span className="result-count" aria-live="polite">{visibleTrips.length}{tripFilter !== "all" ? ` / ${trips.length}` : ""} 組行程</span>}</h2>
+            <h2 id="results-title"><span className="heading-icon"><Clock3 size={19} /></span>{reverse ? "反查結果" : "行程結果"}{showFilters && <span className="result-count" aria-live="polite">{visibleTrips.length}{tripFilter !== "all" || systemFilter !== "all" ? ` / ${trips.length}` : ""} 組行程</span>}</h2>
             {showFilters && visibleTrips.length > 0 && <span className="sort"><ArrowUpDown size={14} />依抵達時間排序</span>}
           </div>
           {result && !pending && !error && <div className="result-route"><span>{name(result.query.origin)}</span><ArrowRight size={13} />
@@ -519,9 +528,19 @@ export default function Planner({ today, source }: { today: string; source: "dem
           </div>}
           {showFilters && result && !directMode(result.query.mode) && <div className="trip-filters" role="group" aria-label="篩選行程">
             <button ref={allTrips} type="button" aria-pressed={tripFilter === "all"} onClick={() => selectTripFilter("all")}>全部行程</button>
-            {result?.query.transfer === automaticTransfer && <button type="button" aria-pressed={tripFilter === "direct"} onClick={() => selectTripFilter("direct")}>只看直達</button>}
+            {(result.query.transfer === automaticTransfer || result.query.mode === "network") && <button type="button" aria-pressed={tripFilter === "direct"} onClick={() => selectTripFilter("direct")}>只看直達</button>}
             <button type="button" aria-pressed={tripFilter === "margin"} onClick={() => selectTripFilter("margin")}>轉乘餘裕至少 {minimumFilterMargin} 分鐘</button>
+            {result.query.mode === "network" && <Select aria-label="交通工具" value={systemFilter} onChange={(event) => {
+              setSystemFilter(event.target.value as NetworkSystem | "all");
+              setLimit(pageSize);
+            }}>
+              <option value="all">所有交通工具</option>
+              <option value="rail">含台鐵</option>
+              <option value="hsr">含高鐵</option>
+              <option value="metroAll">含捷運</option>
+            </Select>}
           </div>}
+          {result?.outcome.partial && !pending && !error && <p className="data-note"><Info size={15} />部分交通資料暫時無法查詢。</p>}
           <div className="result-body" aria-live="polite">{content}</div>
           {source === "demo" && <p className="data-note"><Info size={15} />此處班次為示範資料，實際搭乘請以官方公告為準。</p>}
         </section>

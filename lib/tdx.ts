@@ -1,4 +1,5 @@
 import { metroTransfer } from "./demo.ts";
+import { networkStations, searchNetwork } from "./network.ts";
 import { automaticTransfer, connectMetroServices, highSpeedHubs, legsBetween, instant, minute, offsetDate, parseClock, railRuns, routeExists, search, searchDirect, searchRailAutomatically, searchToMetro, taipeiDate, type Catalog, type Leg, type Outcome, type Query, type RawTrain, type Window } from "./journey.ts";
 
 const api = "https://tdx.transportdata.tw/api/basic";
@@ -139,12 +140,13 @@ export async function liveCatalog(): Promise<Catalog> {
   for (const route of validRoutes.filter(({ Stations }) => Stations.some((station) => connectedPlatforms.has(station.StationID)))) {
     route.Stations.forEach(({ StationID }) => reachable.add(StationID));
   }
-  return {
+  const available = {
     rail: railStations,
     metro: metroStations.filter(({ id }) => reachable.has(id) && id !== metroTransfer.metroId),
     metroAll: metroStations,
     hsr: highSpeedStations,
   };
+  return { ...available, network: networkStations(available) };
 }
 
 function available(day: string, data: { ServiceDate?: string; ServiceDay?: ServiceDay; ServiceDays?: ServiceDay }) {
@@ -327,6 +329,7 @@ export async function liveSearch(query: Query): Promise<Outcome> {
   const catalog = await liveCatalog();
   if (!routeExists(catalog, query)) throw new QueryError("請重新選擇起點、轉乘站與目的地。");
   const { mode, date, origin, transfer, destination } = query;
+  if (mode === "network") return searchNetwork(query, catalog, liveSearch);
   const nextMidnight = instant(offsetDate(date, 2), "00:00");
   const inWindow = (leg: Leg) => leg.departure < nextMidnight;
 
