@@ -1,5 +1,6 @@
 import { demoCatalog, demoSearch } from "../../../lib/demo";
-import { automaticTransfer, directMode, instant, isRoutePreferences, reverseMode, routeExists, taipeiDate, type Query } from "../../../lib/journey";
+import { automaticTransfer, endpointMode, instant, isRoutePreferences, reverseMode, routeExists, taipeiDate, type Query } from "../../../lib/journey";
+import { searchNetwork } from "../../../lib/network";
 import { dataSource, liveCatalog, liveSearch, QueryError } from "../../../lib/tdx";
 
 export const runtime = "nodejs";
@@ -30,7 +31,7 @@ function validate(value: unknown): Query {
   if (q.recovery !== undefined && (
     !q.recovery || typeof q.recovery.firstKey !== "string" || !q.recovery.firstKey || q.recovery.firstKey.length > 500 ||
     !Number.isInteger(q.recovery.minutes) || q.recovery.minutes < 0 || q.recovery.minutes > 180 ||
-    directMode(q.mode) || reverseMode(q.mode) || q.transfer === automaticTransfer
+    endpointMode(q.mode) || reverseMode(q.mode) || q.transfer === automaticTransfer
   )) throw new QueryError("請輸入 0 至 180 分鐘，並指定要重算的轉乘行程。");
   return q;
 }
@@ -40,7 +41,7 @@ export async function POST(request: Request) {
     const query = validate(await request.json());
     if (dataSource() === "live") return response(await liveSearch(query));
     if (!routeExists(demoCatalog, query)) throw new QueryError("請重新選擇起點、轉乘站與目的地。");
-    return response(demoSearch(query));
+    return response(query.mode === "network" ? await searchNetwork(query, demoCatalog, demoSearch) : demoSearch(query));
   } catch (error) {
     if (error instanceof QueryError) return response({ error: error.message }, 400);
     if (error instanceof SyntaxError) return response({ error: "查詢格式有誤。" }, 400);

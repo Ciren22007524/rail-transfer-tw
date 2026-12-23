@@ -16,7 +16,7 @@ export function displayTime(time: number, date: string) {
 }
 
 export type Station = { id: string; name: string };
-export type Catalog = { rail: Station[]; metro: Station[]; metroAll: Station[]; hsr: Station[] };
+export type Catalog = { rail: Station[]; metro: Station[]; metroAll: Station[]; hsr: Station[]; network: Station[] };
 type Ride = {
   from: string;
   to: string;
@@ -105,18 +105,19 @@ export function connectMetroServices(incoming: MetroService, outgoing: MetroServ
 }
 type ConnectionOptions = { spareMinutes: number; backup?: Leg };
 export type Match = { first: Leg; second: Leg; wait: number } & ConnectionOptions;
-export type Itinerary = Match | { direct: Leg };
+export type Itinerary = (Match | { direct: Leg }) & { routeQuery?: Query };
 export type ItineraryFilter = "all" | "direct" | "margin";
 export const minimumFilterMargin = 5;
 
 export function filterItineraries(trips: Itinerary[], filter: ItineraryFilter) {
   if (filter === "all") return trips;
-  if (filter === "direct") return trips.filter((trip) => "direct" in trip);
+  if (filter === "direct") return trips.filter((trip) => "direct" in trip && !trip.direct.metroChange);
   return trips.filter((trip) => !("direct" in trip) && trip.spareMinutes >= minimumFilterMargin);
 }
 
 export const automaticTransfer = "auto";
 export const queryModes = {
+  network: { label: "綜合查詢", origin: "network", destination: "network" },
   rail: { label: "台鐵", origin: "rail", destination: "rail" },
   hsr: { label: "高鐵", origin: "hsr", destination: "hsr" },
   metroDirect: { label: "捷運", origin: "metroAll", destination: "metroAll" },
@@ -132,6 +133,7 @@ export const queryModes = {
 export type QueryMode = keyof typeof queryModes;
 export const noTransfer = "none";
 export const directMode = (mode: QueryMode) => mode === "hsr" || mode === "metroDirect";
+export const endpointMode = (mode: QueryMode) => directMode(mode) || mode === "network";
 export const reverseMode = (mode: QueryMode) => mode === "reverse" || mode === "reverseHsr";
 export const hubTransferMode = (mode: QueryMode) =>
   mode === "metroHsr" || mode === "railHsr" || mode === "hsrRail" ||
@@ -184,7 +186,7 @@ export function isRoutePreferences(value: unknown): value is RoutePreferences {
   const validMinutes = (n: unknown) => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 120;
   return typeof q.mode === "string" && Object.hasOwn(queryModes, q.mode) &&
     [q.origin, q.destination].every(validStation) &&
-    (directMode(q.mode) ? q.transfer === noTransfer && q.origin !== q.destination :
+    (endpointMode(q.mode) ? q.transfer === noTransfer && q.origin !== q.destination :
       validStation(q.transfer) || (q.mode === "rail" && q.transfer === automaticTransfer)) &&
     q.transfer !== q.destination && (q.mode !== "rail" || q.origin !== q.transfer) &&
     (q.transfer !== automaticTransfer || q.origin !== q.destination) &&
@@ -195,7 +197,7 @@ export function routeExists(catalog: Catalog, route: RoutePreferences) {
   const mode = queryModes[route.mode];
   if (!catalog[mode.origin].some((station) => station.id === route.origin) ||
       !catalog[mode.destination].some((station) => station.id === route.destination)) return false;
-  if (directMode(route.mode)) return true;
+  if (endpointMode(route.mode)) return true;
   if (hubTransferMode(route.mode)) {
     const hub = highSpeedHubs.find(({ id }) => id === route.transfer);
     if (!hub) return false;
@@ -219,7 +221,8 @@ export type Outcome = {
   itineraries?: Itinerary[];
   trains?: Leg[];
   advice?: Advice;
-  reason?: "first" | "second" | "connection" | "metro" | "metroRoute" | "railAuto" | "direct";
+  partial?: boolean;
+  reason?: "first" | "second" | "connection" | "metro" | "metroRoute" | "railAuto" | "direct" | "network";
 };
 export function trainKey(leg: Leg) {
   return `${leg.serviceDate}/${leg.number}`;

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { demoCatalog, demoSearch, sample } from "../lib/demo.ts";
 import { instant, legKey, noTransfer, routeExists, type Query } from "../lib/journey.ts";
 import { liveSearch } from "../lib/tdx.ts";
+import { searchNetwork } from "../lib/network.ts";
 
 const date = "2026-12-10";
 const base = { ...sample, date, time: "08:30" };
@@ -72,6 +73,24 @@ test("recovery keeps the selected feeder and finds a later valid connection", ()
   assert.equal(replacement?.first.number, "2114");
   assert.equal(replacement?.first.arrival, at("08:16"));
   assert.equal(demoSearch({ ...q, recovery: { minutes: 6, firstKey: "missing" } }).reason, "first");
+});
+
+test("compares all three operators with one search between shared stations", async () => {
+  const query: Query = { ...base, mode: "network", origin: "X1000", transfer: noTransfer, destination: "X1010", time: "08:00" };
+  assert.equal(routeExists(demoCatalog, query), true);
+  const outcome = await searchNetwork(query, demoCatalog, demoSearch);
+  const records = outcome.itineraries!;
+  const arrivals = records.map((trip) => ("direct" in trip ? trip.direct : trip.second).arrival);
+  assert.deepEqual(arrivals, [...arrivals].sort((a, b) => a - b));
+  for (const mode of ["rail", "hsr", "metroDirect"]) {
+    assert.ok(records.some((trip) => "direct" in trip && trip.routeQuery?.mode === mode));
+  }
+  const partial = await searchNetwork(query, demoCatalog, (request) => {
+    if (request.mode === "hsr") throw new Error("Fixture unavailable");
+    return demoSearch(request);
+  });
+  assert.equal(partial.partial, true);
+  assert.ok(partial.itineraries?.some((trip) => trip.routeQuery?.mode === "rail"));
 });
 
 test("reads TDX timetable-shaped responses without mixing TRA and THSR IDs", async (t) => {
